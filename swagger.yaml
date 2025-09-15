@@ -1,0 +1,151 @@
+openapi: 3.0.0
+info:
+  title: Rimac Appointment API
+  description: API para agendamiento de citas médicas - Reto Técnico Backend
+  version: 1.0.0
+  contact:
+    name: API Support
+    email: support@rimac.com
+
+servers:
+  - url: http://localhost:3000/dev
+    description: Development server
+  - url: https://your-api-id.execute-api.us-east-1.amazonaws.com/dev
+    description: Production server
+
+tags:
+  - name: Appointments
+    description: Operaciones relacionadas con agendamiento de citas
+
+paths:
+  /appointments:
+    post:
+      tags:
+        - Appointments
+      summary: Crear una nueva cita médica
+      description: Inicia el proceso de agendamiento de una cita médica
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateAppointmentRequest'
+      responses:
+        '202':
+          description: Cita en proceso de agendamiento
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreateAppointmentResponse'
+        '400':
+          description: Datos de entrada inválidos
+        '500':
+          description: Error interno del servidor
+
+  /appointments/{insuredId}:
+    get:
+      tags:
+        - Appointments
+      summary: Obtener citas por ID de asegurado
+      description: Retorna todas las citas de un asegurado específico
+      parameters:
+        - name: insuredId
+          in: path
+          required: true
+          description: ID del asegurado (5 dígitos)
+          schema:
+            type: string
+            pattern: '^\d{5}$'
+      responses:
+        '200':
+          description: Lista de citas encontradas
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GetAppointmentsResponse'
+        '400':
+          description: ID de asegurado requerido
+        '500':
+          description: Error interno del servidor
+
+components:
+  schemas:
+    CreateAppointmentRequest:
+      type: object
+      required:
+        - insuredId
+        - scheduleId
+        - countryISO
+      properties:
+        insuredId:
+          type: string
+          description: ID del asegurado (5 dígitos)
+          example: "12345"
+          pattern: '^\d{5}$'
+        scheduleId:
+          type: integer
+          description: ID del horario de cita
+          example: 100
+          minimum: 1
+        countryISO:
+          type: string
+          description: Código ISO del país
+          enum: [PE, CL]
+          example: "PE"
+
+    CreateAppointmentResponse:
+      type: object
+      properties:
+        message:
+          type: string
+          example: "Appointment scheduling in process"
+        appointmentId:
+          type: string
+          example: "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+
+    GetAppointmentsResponse:
+      type: object
+      properties:
+        appointments:
+          type: array
+          items:
+            $ref: '#/components/schemas/Appointment'
+
+    Appointment:
+      type: object
+      properties:
+        appointmentId:
+          type: string
+          example: "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
+        insuredId:
+          type: string
+          example: "12345"
+        scheduleId:
+          type: integer
+          example: 100
+        countryISO:
+          type: string
+          example: "PE"
+        status:
+          type: string
+          enum: [pending, completed, failed]
+          example: "pending"
+        createdAt:
+          type: string
+          format: date-time
+          example: "2024-01-15T10:30:00.000Z"
+        updatedAt:
+          type: string
+          format: date-time
+          example: "2024-01-15T10:30:00.000Z"
+
+  responses:
+    BadRequest:
+      description: Bad request - invalid input data
+    NotFound:
+      description: Resource not found
+    InternalServerError:
+      description: Internal server error
+
+security:
+  - ApiKeyAuth: []

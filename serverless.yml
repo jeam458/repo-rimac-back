@@ -1,0 +1,155 @@
+service: retorio-rimac-backend
+
+frameworkVersion: '3'
+
+provider:
+  name: aws
+  runtime: nodejs18.x
+  region: us-east-1
+  stage: ${opt:stage, 'dev'}
+  environment:
+    STAGE: ${self:provider.stage}
+    DYNAMODB_TABLE: appointments-${self:provider.stage}
+    SNS_TOPIC_ARN: !Ref AppointmentSnsTopic
+    SQS_PE_ARN: !Ref SqsPeQueue
+    SQS_CL_ARN: !Ref SqsClQueue
+    SQS_RESPONSE_ARN: !Ref SqsResponseQueue
+    RDS_HOST: ${env:RDS_HOST}
+    RDS_USER: ${env:RDS_USER}
+    RDS_PASSWORD: ${env:RDS_PASSWORD}
+    RDS_DATABASE: ${env:RDS_DATABASE}
+
+  iamRoleStatements:
+    - Effect: Allow
+      Action:
+        - dynamodb:*
+      Resource: 
+        - !GetAtt AppointmentsDynamoDbTable.Arn
+    - Effect: Allow
+      Action:
+        - sns:Publish
+      Resource: !Ref AppointmentSnsTopic
+    - Effect: Allow
+      Action:
+        - sqs:SendMessage
+        - sqs:ReceiveMessage
+        - sqs:DeleteMessage
+        - sqs:GetQueueAttributes
+      Resource:
+        - !GetAtt SqsPeQueue.Arn
+        - !GetAtt SqsClQueue.Arn
+        - !GetAtt SqsResponseQueue.Arn
+
+functions:
+  appointment:
+    handler: src/interfaces/controllers/appointmentController.createAppointment
+    events:
+      - http:
+          path: appointments
+          method: post
+          cors: true
+    environment:
+      SNS_TOPIC_ARN: !Ref AppointmentSnsTopic
+
+  getAppointments:
+    handler: src/interfaces/controllers/appointmentController.getAppointments
+    events:
+      - http:
+          path: appointments/{insuredId}
+          method: get
+          cors: true
+
+  appointmentPeProcessor:
+    handler: src/infrastructure/messaging/appointmentPeProcessor.handler
+    events:
+      - sqs:
+          arn: !GetAtt SqsPeQueue.Arn
+          batchSize: 1
+
+  appointmentClProcessor:
+    handler: src/infrastructure/messaging/appointmentClProcessor.handler
+    events:
+      - sqs:
+          arn: !GetAtt SqsClQueue.Arn
+          batchSize: 1
+
+  appointmentResponseProcessor:
+    handler: src/infrastructure/messaging/appointmentResponseProcessor.handler
+    events:
+      - sqs:
+          arn: !GetAtt SqsResponseQueue.Arn
+          batchSize: 1
+
+resources:
+  Resources:
+    AppointmentsDynamoDbTable:
+      Type: AWS::DynamoDB::Table
+      Properties:
+        TableName: ${self:provider.environment.DYNAMODB_TABLE}
+        AttributeDefinitions:
+          - AttributeName: appointmentId
+            AttributeType: S
+          - AttributeName: insuredId
+            AttributeType: S
+        KeySchema:
+          - AttributeName: appointmentId
+            KeyType: HASH
+        BillingMode: PAY_PER_REQUEST
+        GlobalSecondaryIndexes:
+          - IndexName: insuredId-index
+            KeySchema:
+              - AttributeName: insuredId
+                KeyType: HASH
+            Projection:
+              ProjectionType: ALL
+
+    AppointmentSnsTopic:
+      Type: AWS::SNS::Topic
+      Properties:
+        TopicName: appointment-topic-${self:provider.stage}
+        Subscription:
+          - Protocol: sqs
+            Endpoint: !GetAtt SqsPeQueue.Arn
+            FilterPolicy:
+              countryISO:
+                - PE
+          - Protocol: sqs
+            Endpoint: !GetAtt SqsClQueue.Arn
+            FilterPolicy:
+              countryISO:
+                - CL
+
+    SqsPeQueue:
+      Type: AWS::SQS::Queue
+      Properties:
+        QueueName: SQS_PE-${self:provider.stage}
+        VisibilityTimeout: 300
+
+    SqsClQueue:
+      Type: AWS::SQS::Queue
+      Properties:
+        QueueName: SQS_CL-${self:provider.stage}
+        VisibilityTimeout: 300
+
+    SqsResponseQueue:
+      Type: AWS::SQS::Queue
+      Properties:
+        QueueName: SQS_RESPONSE-${self:provider.stage}
+        VisibilityTimeout: 300
+
+    EventBridgeRule:
+      Type: AWS::Events::Rule
+      Properties:
+        Name: appointment-response-rule-${self:provider.stage}
+        EventPattern:
+          source:
+            - appointment.processor
+          detail-type:
+            - appointment.completed
+        Targets:
+          - Arn: !GetAtt SqsResponseQueue.Arn
+            Id: SqsResponseTarget
+
+plugins:
+  - serverless-plugin-typescript
+  - serverless-offline
